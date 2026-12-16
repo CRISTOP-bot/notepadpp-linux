@@ -1,0 +1,18 @@
+# Maintainer: Cristopher
+pkgname=notepadpp-linux-bin
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Port nativo a Linux (Qt5 + Scintilla/Lexilla) inspirado en Notepad++ (binario, no oficial)"
+arch=('x86_64')
+url="https://github.com/USUARIO/notepadpp-linux"
+license=('GPL-3.0-or-later')
+depends=('qt5-base')
+provides=('notepadpp-linux')
+conflicts=('notepadpp-linux')
+source=("$pkgname-$pkgver.tar.gz::$url/releases/download/v$pkgver/notepadpp-linux-linux-x86_64.tar.gz")
+sha256sums=('SKIP')
+
+package() {
+  install -Dm755 notepadpp-linux "$pkgdir/usr/bin/notepadpp-linux"
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md" || true
+}

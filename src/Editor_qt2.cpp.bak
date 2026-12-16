@@ -1,0 +1,417 @@
+#include "Editor.h"
+#include "LineNumberArea.h"
+#include <QPainter>
+#include <QTextBlock>
+#include <QFileInfo>
+#include <QKeyEvent>
+#include <QTextCursor>
+#include <QSet>
+#include <algorithm>
+
+Editor::Editor(QWidget *parent) : QPlainTextEdit(parent) {
+    m_lineNumberArea = new LineNumberArea(this);
+
+    connect(this, &QPlainTextEdit::blockCountChanged, this, &Editor::updateLineNumberAreaWidth);
+    connect(this, &QPlainTextEdit::updateRequest, this, &Editor::updateLineNumberArea);
+    connect(this, &QPlainTextEdit::cursorPositionChanged, this, &Editor::highlightCurrentLine);
+    connect(this, &QPlainTextEdit::cursorPositionChanged, this, &Editor::onCursorMoved);
+    connect(document(), &QTextDocument::modificationChanged, this, &Editor::modificationChanged);
+
+    updateLineNumberAreaWidth(0);
+    highlightCurrentLine();
+
+    QFont font("Monospace");
+    font.setStyleHint(QFont::TypeWriter);
+    font.setPointSize(11);
+    setFont(font);
+    setTabStopDistance(fontMetrics().horizontalAdvance(' ') * 4);
+    setLineWrapMode(QPlainTextEdit::NoWrap);
+}
+
+int Editor::lineNumberAreaWidth() const {
+    int digits = 1;
+    int maxv = qMax(1, blockCount());
+    while (maxv >= 10) { maxv /= 10; ++digits; }
+    digits = qMax(digits, 4);
+    return 12 + fontMetrics().horizontalAdvance(QLatin1Char('9')) * digits;
+}
+
+void Editor::updateLineNumberAreaWidth(int) {
+    setViewportMargins(lineNumberAreaWidth(), 0, 0, 0);
+}
+
+void Editor::updateLineNumberArea(const QRect &rect, int dy) {
+    if (dy)
+        m_lineNumberArea->scroll(0, dy);
+    else
+        m_lineNumberArea->update(0, rect.y(), m_lineNumberArea->width(), rect.height());
+    if (rect.contains(viewport()->rect()))
+        updateLineNumberAreaWidth(0);
+}
+
+void Editor::resizeEvent(QResizeEvent *e) {
+    QPlainTextEdit::resizeEvent(e);
+    QRect cr = contentsRect();
+    m_lineNumberArea->setGeometry(QRect(cr.left(), cr.top(), lineNumberAreaWidth(), cr.height()));
+}
+
+void Editor::highlightCurrentLine() {
+    QList<QTextEdit::ExtraSelection> extra;
+    if (!isReadOnly()) {
+        QTextEdit::ExtraSelection sel;
+        QColor lineColor = palette().color(QPalette::AlternateBase);
+        if (!lineColor.isValid() || lineColor == palette().color(QPalette::Base))
+            lineColor = QColor(232, 242, 254);
+        sel.format.setBackground(lineColor);
+        sel.format.setProperty(QTextFormat::FullWidthSelection, true);
+        sel.cursor = textCursor();
+        sel.cursor.clearSelection();
+        extra.append(sel);
+    }
+    setExtraSelections(extra);
+}
+
+void Editor::lineNumberAreaPaintEvent(QPaintEvent *event) {
+    QPainter painter(m_lineNumberArea);
+    QColor bg = palette().color(QPalette::Window);
+    painter.fillRect(event->rect(), bg);
+
+    QTextBlock block = firstVisibleBlock();
+    int blockNumber = block.blockNumber();
+    int top = (int) blockBoundingGeometry(block).translated(contentOffset()).top();
+    int bottom = top + (int) blockBoundingRect(block).height();
+
+    while (block.isValid() && top <= event->rect().bottom()) {
+        if (block.isVisible() && bottom >= event->rect().top()) {
+            QString number = QString::number(blockNumber + 1);
+            QColor fg = palette().color(QPalette::Mid);
+            if (blockNumber == textCursor().blockNumber())
+                fg = palette().color(QPalette::Text);
+            painter.setPen(fg);
+            painter.drawText(0, top, m_lineNumberArea->width() - 6, fontMetrics().height(),
+                             Qt::AlignRight, number);
+        }
+        block = block.next();
+        top = bottom;
+        bottom = top + (int) blockBoundingRect(block).height();
+        ++blockNumber;
+    }
+}
+
+void Editor::setFilePath(const QString &path) {
+    m_filePath = QFileInfo(path).absoluteFilePath();
+}
+
+QString Editor::fileName() const {
+    if (m_filePath.isEmpty()) return QStringLiteral("nuevo");
+    return QFileInfo(m_filePath).fileName();
+}
+
+QString Editor::eolName() const {
+    switch (m_eol) {
+        case EolWindows: return "Windows (CRLF)";
+        case EolMac: return "Mac (CR)";
+        default: return "Unix (LF)";
+    }
+}
+
+void Editor::zoomInEditor(int delta) {
+    m_zoomLevel += delta;
+    zoomIn(delta);
+}
+void Editor::zoomOutEditor(int delta) {
+    m_zoomLevel -= delta;
+    zoomOut(delta);
+}
+void Editor::zoomReset() {
+    QFont f = font();
+    f.setPointSize(11);
+    setFont(f);
+    m_zoomLevel = 0;
+    setTabStopDistance(fontMetrics().horizontalAdvance(' ') * 4);
+}
+
+void Editor::setShowWhitespace(bool on) {
+    m_showWhitespace = on;
+    QTextOption opt = document()->defaultTextOption();
+    if (on) {
+        opt.setFlags(opt.flags() | QTextOption::ShowTabsAndSpaces | QTextOption::ShowLineAndParagraphSeparators);
+    } else {
+        opt.setFlags(opt.flags() & ~(QTextOption::ShowTabsAndSpaces | QTextOption::ShowLineAndParagraphSeparators));
+    }
+    document()->setDefaultTextOption(opt);
+}
+
+void Editor::onCursorMoved() {
+    QTextCursor c = textCursor();
+    int line = c.blockNumber() + 1;
+    int col = c.positionInBlock() + 1;
+    int sel = qAbs(c.selectionEnd() - c.selectionStart());
+    emit cursorInfoChanged(line, col, sel);
+}
+
+void Editor::keyPressEvent(QKeyEvent *e) {
+    if (e->key() == Qt::Key_Tab) {
+        if (textCursor().hasSelection()) { indentSelection(); return; }
+        insertPlainText(QStringLiteral("    "));
+        return;
+    }
+    if (e->key() == Qt::Key_Backtab) {
+        unindentSelection();
+        return;
+    }
+    if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) {
+        // auto-indent
+        QString cur = textCursor().block().text();
+        QString indent;
+        for (int i = 0; i < cur.size(); ++i) {
+            if (cur[i] == ' ' || cur[i] == '\t') indent += cur[i]; else break;
+        }
+        QPlainTextEdit::keyPressEvent(e);
+        insertPlainText(indent);
+        // extra indent after {
+        QString trimmed = cur.trimmed();
+        if (trimmed.endsWith('{') || trimmed.endsWith(':')) {
+            insertPlainText("    ");
+        }
+        return;
+    }
+    QPlainTextEdit::keyPressEvent(e);
+}
+
+void Editor::duplicateLine() {
+    QTextCursor c = textCursor();
+    c.beginEditBlock();
+    int pos = c.positionInBlock();
+    c.movePosition(QTextCursor::StartOfBlock);
+    c.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+    QString text = c.selectedText();
+    c.clearSelection();
+    c.movePosition(QTextCursor::EndOfBlock);
+    c.insertText("\n" + text);
+    c.movePosition(QTextCursor::StartOfBlock);
+    c.movePosition(QTextCursor::Right, QTextCursor::MoveAnchor, pos);
+    c.endEditBlock();
+    setTextCursor(c);
+}
+
+void Editor::deleteLine() {
+    QTextCursor c = textCursor();
+    c.beginEditBlock();
+    c.movePosition(QTextCursor::StartOfBlock);
+    c.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+    c.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor, 1); // newline
+    c.removeSelectedText();
+    c.endEditBlock();
+    setTextCursor(c);
+}
+
+void Editor::moveLineUp() {
+    QTextCursor c = textCursor();
+    if (c.blockNumber() == 0) return;
+    c.beginEditBlock();
+    int col = c.positionInBlock();
+    c.movePosition(QTextCursor::StartOfBlock);
+    c.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+    QString line = c.selectedText();
+    c.removeSelectedText();
+    c.deletePreviousChar(); // remove newline
+    c.movePosition(QTextCursor::StartOfBlock);
+    c.insertText(line + "\n");
+    c.movePosition(QTextCursor::Up);
+    c.movePosition(QTextCursor::StartOfBlock);
+    c.movePosition(QTextCursor::Right, QTextCursor::MoveAnchor, col);
+    c.endEditBlock();
+    setTextCursor(c);
+}
+
+void Editor::moveLineDown() {
+    QTextCursor c = textCursor();
+    c.beginEditBlock();
+    int col = c.positionInBlock();
+    c.movePosition(QTextCursor::StartOfBlock);
+    c.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+    QString line = c.selectedText();
+    if (!c.movePosition(QTextCursor::Down)) { c.endEditBlock(); return; }
+    c.movePosition(QTextCursor::StartOfBlock);
+    c.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+    QString below = c.selectedText();
+    c.insertText(line);
+    c.movePosition(QTextCursor::Up);
+    c.movePosition(QTextCursor::StartOfBlock);
+    c.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+    c.insertText(below);
+    c.movePosition(QTextCursor::Down);
+    c.movePosition(QTextCursor::StartOfBlock);
+    c.movePosition(QTextCursor::Right, QTextCursor::MoveAnchor, col);
+    c.endEditBlock();
+    setTextCursor(c);
+}
+
+void Editor::toggleComment(const QString &prefix) {
+    QTextCursor c = textCursor();
+    c.beginEditBlock();
+    int start = c.selectionStart();
+    int end = c.selectionEnd();
+    c.setPosition(start);
+    c.movePosition(QTextCursor::StartOfBlock);
+    int firstBlock = c.blockNumber();
+    c.setPosition(end);
+    int lastBlock = c.blockNumber();
+    // check if all commented
+    bool allCommented = true;
+    for (int b = firstBlock; b <= lastBlock; ++b) {
+        QTextBlock block = document()->findBlockByNumber(b);
+        if (!block.text().trimmed().startsWith(prefix)) { allCommented = false; break; }
+    }
+    for (int b = firstBlock; b <= lastBlock; ++b) {
+        QTextBlock block = document()->findBlockByNumber(b);
+        QTextCursor lc(block);
+        lc.movePosition(QTextCursor::StartOfBlock);
+        if (allCommented) {
+            int idx = block.text().indexOf(prefix);
+            if (idx >= 0) {
+                lc.movePosition(QTextCursor::Right, QTextCursor::MoveAnchor, idx);
+                lc.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor, prefix.size());
+                if (block.text().mid(idx + prefix.size(), 1) == " ")
+                    lc.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor, 1);
+                lc.removeSelectedText();
+            }
+        } else {
+            lc.insertText(prefix + " ");
+        }
+    }
+    c.endEditBlock();
+}
+
+void Editor::indentSelection() {
+    QTextCursor c = textCursor();
+    c.beginEditBlock();
+    int start = c.selectionStart();
+    int end = c.selectionEnd();
+    c.setPosition(start);
+    int first = c.blockNumber();
+    c.setPosition(end);
+    int last = c.blockNumber();
+    for (int b = first; b <= last; ++b) {
+        QTextCursor lc(document()->findBlockByNumber(b));
+        lc.movePosition(QTextCursor::StartOfBlock);
+        lc.insertText("    ");
+    }
+    c.endEditBlock();
+}
+
+void Editor::unindentSelection() {
+    QTextCursor c = textCursor();
+    c.beginEditBlock();
+    int start = c.selectionStart();
+    int end = c.selectionEnd();
+    c.setPosition(start);
+    int first = c.blockNumber();
+    c.setPosition(end);
+    int last = c.blockNumber();
+    for (int b = first; b <= last; ++b) {
+        QTextBlock block = document()->findBlockByNumber(b);
+        QString t = block.text();
+        int remove = 0;
+        while (remove < 4 && remove < t.size() && t[remove] == ' ') remove++;
+        if (remove == 0 && t.startsWith('\t')) remove = 1;
+        if (remove > 0) {
+            QTextCursor lc(block);
+            lc.movePosition(QTextCursor::StartOfBlock);
+            lc.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor, remove);
+            lc.removeSelectedText();
+        }
+    }
+    c.endEditBlock();
+}
+
+void Editor::toUpperCase() {
+    QTextCursor c = textCursor();
+    if (!c.hasSelection()) return;
+    c.insertText(c.selectedText().toUpper());
+}
+
+void Editor::toLowerCase() {
+    QTextCursor c = textCursor();
+    if (!c.hasSelection()) return;
+    c.insertText(c.selectedText().toLower());
+}
+
+void Editor::trimTrailingSpaces() {
+    QTextCursor c = textCursor();
+    c.beginEditBlock();
+    for (int b = 0; b < document()->blockCount(); ++b) {
+        QTextBlock block = document()->findBlockByNumber(b);
+        QString t = block.text();
+        int i = t.size() - 1;
+        while (i >= 0 && (t[i] == ' ' || t[i] == '\t')) i--;
+        if (i < t.size() - 1) {
+            QTextCursor lc(block);
+            lc.movePosition(QTextCursor::StartOfBlock);
+            lc.movePosition(QTextCursor::Right, QTextCursor::MoveAnchor, i + 1);
+            lc.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+            lc.removeSelectedText();
+        }
+    }
+    c.endEditBlock();
+}
+
+void Editor::trimLeadingSpaces() {
+    QTextCursor c = textCursor();
+    c.beginEditBlock();
+    for (int b = 0; b < document()->blockCount(); ++b) {
+        QTextBlock block = document()->findBlockByNumber(b);
+        QString t = block.text();
+        int i = 0;
+        while (i < t.size() && (t[i] == ' ' || t[i] == '\t')) i++;
+        if (i > 0) {
+            QTextCursor lc(block);
+            lc.movePosition(QTextCursor::StartOfBlock);
+            lc.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor, i);
+            lc.removeSelectedText();
+        }
+    }
+    c.endEditBlock();
+}
+
+void Editor::removeEmptyLines() {
+    QTextCursor c = textCursor();
+    c.beginEditBlock();
+    QStringList lines = toPlainText().split('\n');
+    QStringList out;
+    for (const QString &l : lines) if (!l.trimmed().isEmpty()) out << l;
+    selectAll();
+    textCursor().insertText(out.join('\n'));
+    c.endEditBlock();
+}
+
+void Editor::removeDuplicateLines() {
+    QStringList lines = toPlainText().split('\n');
+    QStringList out;
+    QSet<QString> seen;
+    for (const QString &l : lines) {
+        if (seen.contains(l)) continue;
+        seen.insert(l);
+        out << l;
+    }
+    QTextCursor c = textCursor(); c.beginEditBlock();
+    selectAll(); textCursor().insertText(out.join('\n'));
+    c.endEditBlock();
+}
+
+void Editor::sortLinesAsc() {
+    QStringList lines = toPlainText().split('\n');
+    std::sort(lines.begin(), lines.end(), [](const QString &a, const QString &b){ return a.toLower() < b.toLower(); });
+    QTextCursor c = textCursor(); c.beginEditBlock();
+    selectAll(); textCursor().insertText(lines.join('\n'));
+    c.endEditBlock();
+}
+
+void Editor::sortLinesDesc() {
+    QStringList lines = toPlainText().split('\n');
+    std::sort(lines.begin(), lines.end(), [](const QString &a, const QString &b){ return a.toLower() > b.toLower(); });
+    QTextCursor c = textCursor(); c.beginEditBlock();
+    selectAll(); textCursor().insertText(lines.join('\n'));
+    c.endEditBlock();
+}

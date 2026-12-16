@@ -1,0 +1,42 @@
+# Maintainer: Cristopher
+pkgname=notepadpp-linux-git
+pkgver=r1.0
+pkgrel=1
+pkgdesc="Port nativo a Linux (Qt5 + Scintilla/Lexilla) inspirado en Notepad++ (no oficial)"
+arch=('x86_64')
+url="https://github.com/USUARIO/notepadpp-linux"
+license=('GPL-3.0-or-later')
+depends=('qt5-base')
+makedepends=('git' 'cmake' 'gcc' 'make')
+provides=('notepadpp-linux')
+conflicts=('notepadpp-linux')
+source=("git+$url.git")
+sha256sums=('SKIP')
+
+pkgver() {
+  cd "$srcdir/notepadpp-linux"
+  printf "r%s.%s" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+build() {
+  cmake -S "$srcdir/notepadpp-linux" -B build \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr
+  cmake --build build -j$(nproc)
+}
+
+package() {
+  install -Dm755 build/notepadpp-linux "$pkgdir/usr/bin/notepadpp-linux"
+  install -Dm644 "$srcdir/notepadpp-linux/README.md" "$pkgdir/usr/share/doc/$pkgname/README.md"
+  install -Dm644 /dev/stdin "$pkgdir/usr/share/applications/notepadpp-linux.desktop" <<'DESK'
+[Desktop Entry]
+Type=Application
+Name=Notepad++ Linux (port)
+GenericName=Text Editor
+Comment=Port nativo a Linux inspirado en Notepad++
+Exec=notepadpp-linux %F
+Terminal=false
+Categories=Utility;TextEditor;Development;
+MimeType=text/plain;
+DESK
+}
