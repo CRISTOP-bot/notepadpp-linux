@@ -98,6 +98,9 @@ public:
     void setReadOnlyMode(bool on);
     void setReadOnly(bool on){ setReadOnlyMode(on); }
     void setDarkMode(bool on);
+    void foldAll();
+    void unfoldAll();
+    void foldLevel(int level);
     bool darkMode() const { return m_dark; }
     bool isReadOnly() const { return send(SCI_GETREADONLY) != 0; }
 

@@ -143,6 +143,13 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     viewMenu->addAction("Alejar (Zoom -)", this, &MainWindow::zoomOut, QKeySequence::ZoomOut);
     viewMenu->addAction("Restaurar zoom", this, &MainWindow::zoomReset, QKeySequence("Ctrl+0"));
     viewMenu->addSeparator();
+    QMenu *foldMenu = viewMenu->addMenu("Plegado");
+    foldMenu->addAction("Plegar todo", [this](){ if(auto*e=currentEditor()) e->foldAll(); }, QKeySequence("Alt+0"));
+    foldMenu->addAction("Desplegar todo", [this](){ if(auto*e=currentEditor()) e->unfoldAll(); }, QKeySequence("Alt+Shift+0"));
+    for (int lvl = 1; lvl <= 9; ++lvl) {
+        foldMenu->addAction(QString("Plegar hasta nivel %1").arg(lvl), [this, lvl](){ if(auto*e=currentEditor()) e->foldLevel(lvl); });
+    }
+    viewMenu->addSeparator();
     m_actionDark = viewMenu->addAction("Modo oscuro", this, &MainWindow::toggleDarkMode, QKeySequence("Ctrl+Shift+D"));
     m_actionDark->setCheckable(true);
     viewMenu->addSeparator();

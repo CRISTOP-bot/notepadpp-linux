@@ -331,6 +331,19 @@ void Editor::setShowWhitespace(bool on){ m_showWhitespace=on; send(SCI_SETVIEWWS
 void Editor::setLineWrap(bool on){ m_wrap=on; send(SCI_SETWRAPMODE, on?SC_WRAP_WORD:SC_WRAP_NONE); }
 void Editor::setReadOnlyMode(bool on){ send(SCI_SETREADONLY, on?1:0); }
 
+void Editor::foldAll(){ send(SCI_FOLDALL, SC_FOLDACTION_CONTRACT); }
+void Editor::unfoldAll(){ send(SCI_FOLDALL, SC_FOLDACTION_EXPAND); }
+void Editor::foldLevel(int level){
+    const int target = level + SC_FOLDLEVELBASE;
+    for (int line = 0; line < lineCount(); ++line) {
+        const int lv = (int)send(SCI_GETFOLDLEVEL, line);
+        if ((lv & SC_FOLDLEVELHEADERFLAG) && ((lv & 0xFFFF) == target)) {
+            send(SCI_SETFOLDEXPANDED, line, 0);
+            send(SCI_FOLDLINE, line, SC_FOLDACTION_CONTRACT);
+        }
+    }
+}
+
 void Editor::duplicateLine(){ send(SCI_SELECTIONDUPLICATE); }
 void Editor::deleteLine(){ send(SCI_LINEDELETE); }
 void Editor::moveLineUp(){ send(SCI_MOVESELECTEDLINESUP); }
