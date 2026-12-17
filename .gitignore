@@ -2,3 +2,8 @@ build/
 *.o
 *.a
 *.so
+# makepkg artifacts
+aur/*/src/
+aur/*/pkg/
+aur/*/*.pkg.tar*
+aur/*/*.log
