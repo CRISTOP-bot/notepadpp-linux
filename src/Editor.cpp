@@ -19,6 +19,10 @@ Editor::Editor(QWidget *parent) : ScintillaEditBase(parent) {
     connect(this, &ScintillaEditBase::updateUi, this, [this](Scintilla::Update){
         emit cursorInfoChanged(currentLine1(), currentCol1(), selectionLength());
     });
+    connect(this, &ScintillaEditBase::macroRecord, this,
+            [this](Scintilla::Message m, Scintilla::uptr_t w, Scintilla::sptr_t l){
+                if (m_recording) onMacroRecord((unsigned int)m, (sptr_t)w, (sptr_t)l);
+            });
 }
 
 void Editor::setupDefaults() {
@@ -391,3 +395,52 @@ void Editor::removeEmptyLines(){ QStringList lines=toPlainText().split('\n'); QS
 void Editor::removeDuplicateLines(){ QStringList lines=toPlainText().split('\n'); QStringList out; QSet<QString> seen; for(const QString &l:lines){ if(seen.contains(l)) continue; seen.insert(l); out<<l;} replaceAllText(this,out.join('\n')); }
 void Editor::sortLinesAsc(){ QStringList lines=toPlainText().split('\n'); std::sort(lines.begin(),lines.end(),[](const QString&a,const QString&b){return a.toLower()<b.toLower();}); replaceAllText(this,lines.join('\n')); }
 void Editor::sortLinesDesc(){ QStringList lines=toPlainText().split('\n'); std::sort(lines.begin(),lines.end(),[](const QString&a,const QString&b){return a.toLower()>b.toLower();}); replaceAllText(this,lines.join('\n')); }
+
+
+// ---------------- Macros ----------------
+void Editor::startMacro() {
+    m_macro.clear();
+    m_recording = true;
+    send(SCI_STARTRECORD);
+}
+
+void Editor::stopMacro() {
+    if (!m_recording) return;
+    send(SCI_STOPRECORD);
+    m_recording = false;
+}
+
+void Editor::clearMacro() {
+    if (m_recording) return;
+    m_macro.clear();
+}
+
+void Editor::playMacro() {
+    if (m_recording || m_macro.isEmpty()) return;
+    send(SCI_BEGINUNDOACTION);
+    for (const MacroStep &st : m_macro) {
+        if (st.msg == (unsigned int)SCI_REPLACESEL || st.msg == (unsigned int)SCI_INSERTTEXT) {
+            send(st.msg, st.wparam, (sptr_t)st.text.constData());
+        } else if (st.msg == (unsigned int)SCI_SETTEXT) {
+            send(st.msg, 0, (sptr_t)st.text.constData());
+        } else {
+            send(st.msg, st.wparam, st.lparam);
+        }
+    }
+    send(SCI_ENDUNDOACTION);
+}
+
+void Editor::onMacroRecord(unsigned int msg, sptr_t wparam, sptr_t lparam) {
+    MacroStep st; st.msg = msg; st.wparam = wparam; st.lparam = 0;
+    if (msg == (unsigned int)SCI_REPLACESEL || msg == (unsigned int)SCI_INSERTTEXT) {
+        if (lparam) st.text = QByteArray(reinterpret_cast<const char*>(lparam));
+        st.lparam = (sptr_t)st.text.constData(); // kept for reference; play uses st.text
+    } else if (msg == (unsigned int)SCI_SETTEXT) {
+        if (lparam) st.text = QByteArray(reinterpret_cast<const char*>(lparam));
+    }
+    m_macro.append(st);
+    if (m_macro.size() > 100000) { // safety
+        m_recording = false;
+        send(SCI_STOPRECORD);
+    }
+}

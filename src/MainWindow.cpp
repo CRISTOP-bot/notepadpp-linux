@@ -122,6 +122,36 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     searchMenu->addSeparator();
     searchMenu->addAction("Buscar en archivos...", this, &MainWindow::findInFiles, QKeySequence("Ctrl+Shift+F"));
 
+    // --- Macros menu (como Notepad++)
+    QMenu *macroMenu = menuBar()->addMenu("&Macros");
+    macroMenu->addAction("Iniciar/Detener grabación", [this]() {
+        if (auto *e = currentEditor()) {
+            if (e->isRecordingMacro()) {
+                e->stopMacro();
+                statusBar()->showMessage(QString("Macro guardada: %1 pasos").arg(e->macroLength()), 4000);
+            } else {
+                e->startMacro();
+                statusBar()->showMessage("Grabando macro...", 0);
+            }
+        }
+    }, QKeySequence("Ctrl+Shift+R"));
+    macroMenu->addAction("Reproducir macro", [this]() {
+        if (auto *e = currentEditor()) { e->playMacro(); statusBar()->showMessage("Macro reproducida", 2000); }
+    }, QKeySequence("Ctrl+Shift+P"));
+    macroMenu->addSeparator();
+    macroMenu->addAction("Borrar macro", [this]() {
+        if (auto *e = currentEditor()) { e->clearMacro(); statusBar()->showMessage("Macro borrada", 2000); }
+    });
+    macroMenu->addSeparator();
+    macroMenu->addAction("Estado...", [this]() {
+        if (auto *e = currentEditor()) {
+            QMessageBox::information(this, "Macros",
+                QString("Grabando: %1 | Pasos guardados: %2")
+                    .arg(e->isRecordingMacro() ? "sí" : "no")
+                    .arg(e->macroLength()));
+        }
+    });
+
     // --- Format menu
     QMenu *fmtMenu = menuBar()->addMenu("F&ormato");
     fmtMenu->addAction("Convertir EOL a Unix (LF)", [this](){ if(auto *e=currentEditor()){ e->setEolMode(Editor::EolUnix); updateStatus(); } });

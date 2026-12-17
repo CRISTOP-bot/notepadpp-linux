@@ -2,6 +2,8 @@
 #include <QWidget>
 #include <QString>
 #include <QFileInfo>
+#include <QVector>
+#include <QByteArray>
 #include "ScintillaEditBase.h"
 #include "Scintilla.h"
 
@@ -101,6 +103,15 @@ public:
     void foldAll();
     void unfoldAll();
     void foldLevel(int level);
+
+    // Macros (como Notepad++)
+    void startMacro();
+    void stopMacro();
+    void playMacro();
+    void clearMacro();
+    bool isRecordingMacro() const { return m_recording; }
+    bool hasMacro() const { return !m_macro.isEmpty(); }
+    int macroLength() const { return m_macro.size(); }
     bool darkMode() const { return m_dark; }
     bool isReadOnly() const { return send(SCI_GETREADONLY) != 0; }
 
@@ -111,6 +122,10 @@ signals:
 private:
     void setupDefaults();
     void applyLexer();
+    struct MacroStep { unsigned int msg; sptr_t wparam; sptr_t lparam; QByteArray text; };
+    QVector<MacroStep> m_macro;
+    bool m_recording = false;
+    void onMacroRecord(unsigned int msg, sptr_t wparam, sptr_t lparam);
     QString m_filePath;
     QString m_language = "Texto normal";
     QString m_encoding = "UTF-8";
