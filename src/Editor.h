@@ -97,6 +97,8 @@ public:
 
     void setReadOnlyMode(bool on);
     void setReadOnly(bool on){ setReadOnlyMode(on); }
+    void setDarkMode(bool on);
+    bool darkMode() const { return m_dark; }
     bool isReadOnly() const { return send(SCI_GETREADONLY) != 0; }
 
 signals:
@@ -113,4 +115,5 @@ private:
     int m_zoomLevel = 0;
     bool m_showWhitespace = false;
     bool m_wrap = false;
+    bool m_dark = false;
 };

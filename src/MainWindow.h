@@ -57,6 +57,7 @@ private slots:
     void zoomOut();
     void zoomReset();
     void toggleFullScreenMode();
+    void toggleDarkMode();
 
     void setLanguageForCurrent(const QString &lang);
 
@@ -105,4 +106,5 @@ private:
 
     QAction *m_actionWordWrap = nullptr;
     QAction *m_actionShowWhitespace = nullptr;
+    QAction *m_actionDark = nullptr;
 };

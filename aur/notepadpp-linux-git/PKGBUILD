@@ -1,10 +1,10 @@
 # Maintainer: Cristopher
 pkgname=notepadpp-linux-git
-pkgver=r1.0
+pkgver=r1.0050e9a
 pkgrel=1
 pkgdesc="Port nativo a Linux (Qt5 + Scintilla/Lexilla) inspirado en Notepad++ (no oficial)"
 arch=('x86_64')
-url="https://github.com/USUARIO/notepadpp-linux"
+url="https://github.com/CRISTOP-bot/notepadpp-linux"
 license=('GPL-3.0-or-later')
 depends=('qt5-base')
 makedepends=('git' 'cmake' 'gcc' 'make')

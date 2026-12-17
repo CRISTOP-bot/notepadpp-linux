@@ -18,6 +18,7 @@
 #include <QMimeData>
 #include <QSettings>
 #include <QApplication>
+#include <QStyle>
 #include <QFontDialog>
 #include <QPrintDialog>
 #include <QPrinter>
@@ -142,6 +143,9 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     viewMenu->addAction("Alejar (Zoom -)", this, &MainWindow::zoomOut, QKeySequence::ZoomOut);
     viewMenu->addAction("Restaurar zoom", this, &MainWindow::zoomReset, QKeySequence("Ctrl+0"));
     viewMenu->addSeparator();
+    m_actionDark = viewMenu->addAction("Modo oscuro", this, &MainWindow::toggleDarkMode, QKeySequence("Ctrl+Shift+D"));
+    m_actionDark->setCheckable(true);
+    viewMenu->addSeparator();
     QAction *fullAct = viewMenu->addAction("Pantalla completa", this, &MainWindow::toggleFullScreenMode, QKeySequence("F11"));
     fullAct->setCheckable(true);
 
@@ -243,6 +247,7 @@ void MainWindow::newTab() {
     connect(ed, &Editor::modificationChanged, this, &MainWindow::onModificationChanged);
     connect(ed, &Editor::cursorInfoChanged, this, &MainWindow::onCursorInfoChanged);
     applyHighlighter(ed, "Texto normal");
+    if (m_actionDark && m_actionDark->isChecked()) ed->setDarkMode(true);
     updateTabTitle(ed);
     updateStatus();
     updateLanguageMenu();
@@ -289,7 +294,28 @@ void MainWindow::loadFileIntoEditor(Editor *ed, const QString &path) {
     else if (data.contains('\r')) ed->setEolMode(Editor::EolMac);
     else ed->setEolMode(Editor::EolUnix);
 
-    QString text = QString::fromUtf8(data);
+    // Detect encoding (BOM)
+    QString enc = "UTF-8";
+    QString text;
+    if (data.startsWith("\xef\xbb\xbf")) {
+        enc = "UTF-8 BOM";
+        text = QString::fromUtf8(data.constData() + 3, data.size() - 3);
+    } else if (data.startsWith("\xff\xfe")) {
+        enc = "UTF-16 LE BOM";
+        text = QString::fromUtf16(reinterpret_cast<const ushort*>(data.constData() + 2), (data.size() - 2) / 2);
+    } else if (data.startsWith("\xfe\xff")) {
+        enc = "UTF-16 BE BOM";
+        text = QString::fromUtf16(reinterpret_cast<const ushort*>(data.constData() + 2), (data.size() - 2) / 2);
+    } else {
+        // heuristic: if invalid UTF-8, treat as Latin-1
+        if (QString::fromUtf8(data).toUtf8() != data && data.contains('\0') == false) {
+            enc = "ISO-8859-1";
+            text = QString::fromLatin1(data);
+        } else {
+            text = QString::fromUtf8(data);
+        }
+    }
+    ed->setEncodingName(enc);
     ed->setPlainText(text);
     ed->setFilePath(path);
     ed->setModified(false);
@@ -298,6 +324,7 @@ void MainWindow::loadFileIntoEditor(Editor *ed, const QString &path) {
     QString lang = detectLanguage(path, text);
     ed->setLanguage(lang);
     applyHighlighter(ed, lang);
+    if (m_actionDark && m_actionDark->isChecked()) ed->setDarkMode(true);
     updateTabTitle(ed);
     addRecentFile(path);
     updateTitle();
@@ -368,12 +395,33 @@ bool MainWindow::saveEditor(Editor *ed) {
         QMessageBox::warning(this, "Guardar", "No se pudo guardar: " + f.errorString());
         return false;
     }
-    QByteArray data = ed->toPlainText().toUtf8();
-    // normalize EOL
+    // Normalize EOL on the text first, then encode
+    QString text = ed->toPlainText();
     if (ed->eolMode() == Editor::EolWindows) {
-        data.replace("\n", "\r\n");
+        text.replace("\n", "\r\n");
     } else if (ed->eolMode() == Editor::EolMac) {
-        data.replace("\n", "\r");
+        text.replace("\n", "\r");
+    }
+
+    QString enc = ed->encodingName();
+    QByteArray data;
+    if (enc == "ISO-8859-1") {
+        data = text.toLatin1();
+    } else if (enc == "UTF-16 LE BOM") {
+        data.append("\xff\xfe");
+        data.append(reinterpret_cast<const char*>(text.utf16()), text.size() * 2);
+    } else if (enc == "UTF-16 BE BOM") {
+        data.append("\xfe\xff");
+        const ushort *u = text.utf16();
+        for (int i = 0; i < text.size(); ++i) {
+            data.append(char(u[i] >> 8));
+            data.append(char(u[i] & 0xff));
+        }
+    } else if (enc == "UTF-8 BOM") {
+        data.append("\xef\xbb\xbf");
+        data.append(text.toUtf8());
+    } else {
+        data = text.toUtf8();
     }
     f.write(data);
     f.close();
@@ -526,6 +574,33 @@ void MainWindow::toggleWhitespace() {
 void MainWindow::zoomIn() { if (auto *e = currentEditor()) { e->zoomInEditor(); updateStatus(); } }
 void MainWindow::zoomOut() { if (auto *e = currentEditor()) { e->zoomOutEditor(); updateStatus(); } }
 void MainWindow::zoomReset() { if (auto *e = currentEditor()) { e->zoomReset(); updateStatus(); } }
+
+void MainWindow::toggleDarkMode() {
+    const bool dark = m_actionDark->isChecked();
+    QPalette pal;
+    if (dark) {
+        pal.setColor(QPalette::Window, QColor(0x2D,0x2D,0x2D));
+        pal.setColor(QPalette::WindowText, QColor(0xD4,0xD4,0xD4));
+        pal.setColor(QPalette::Base, QColor(0x1E,0x1E,0x1E));
+        pal.setColor(QPalette::AlternateBase, QColor(0x2A,0x2D,0x2E));
+        pal.setColor(QPalette::Text, QColor(0xD4,0xD4,0xD4));
+        pal.setColor(QPalette::Button, QColor(0x3C,0x3C,0x3C));
+        pal.setColor(QPalette::ButtonText, QColor(0xD4,0xD4,0xD4));
+        pal.setColor(QPalette::Highlight, QColor(0x26,0x4F,0x78));
+        pal.setColor(QPalette::HighlightedText, QColor(0xFFFFFF));
+        pal.setColor(QPalette::ToolTipBase, QColor(0x1E,0x1E,0x1E));
+        pal.setColor(QPalette::ToolTipText, QColor(0xD4,0xD4,0xD4));
+        pal.setColor(QPalette::PlaceholderText, QColor(0x80,0x80,0x80));
+    } else {
+        pal = QApplication::style()->standardPalette();
+    }
+    qApp->setPalette(pal);
+    statusBar()->setPalette(pal);
+    menuBar()->setPalette(pal);
+    for (int i = 0; i < m_tabs->count(); ++i) {
+        if (auto *ed = editorAt(i)) ed->setDarkMode(dark);
+    }
+}
 
 void MainWindow::toggleFullScreenMode() {
     if (isFullScreen()) showNormal(); else showFullScreen();
